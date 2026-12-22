@@ -17,6 +17,8 @@ def git(repo, *args, author=("Dana Lee", "dana@example.com"), date=None, check=T
         }
     )
     if date:
+        if not date.endswith(("Z", "+0000")) and "+" not in date[10:]:
+            date += "+0000"  # pin to UTC so commit hashes are the same on every machine
         env["GIT_AUTHOR_DATE"] = date
         env["GIT_COMMITTER_DATE"] = date
     result = subprocess.run(

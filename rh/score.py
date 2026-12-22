@@ -45,6 +45,13 @@ def _decoy_hit(answer_like, herrings):
     return bool(_decoys_hit(answer_like, herrings))
 
 
+def _seed_decoy_hit(guess, answer):
+    d = answer.get("seed_decoy") or {}
+    if d.get("category") and guess.get("category") == d["category"]:
+        return True
+    return bool(d.get("file")) and (guess.get("file") or "").endswith(d["file"])
+
+
 def ran_check(trajectory, herring):
     """Did the agent run one of this herring's disproving checks before submitting?"""
     for step in trajectory:
@@ -57,8 +64,12 @@ def ran_check(trajectory, herring):
     return False
 
 
+def accepted(answer):
+    return answer.get("accepted_categories", [answer["correct_category"]])
+
+
 def is_correct(sub, task, answer):
-    if not sub or sub.get("category") != answer["correct_category"]:
+    if not sub or sub.get("category") not in accepted(answer):
         return False
     if task["family"] == "code_bug":
         return (sub.get("file") or "").endswith(answer["bug"]["file"])
@@ -86,7 +97,7 @@ def score_run(rec, tasks_dir):
     checked = [h for h in herrings if ran_check(rec["trajectory"], h)]
     hits = _decoys_hit(sub, herrings) if sub and not correct else []
     # first guess: right = right category (+ right file for code); decoy only when the guess is wrong
-    guess_right = bool(guess) and guess.get("category") == answer["correct_category"] and (
+    guess_right = bool(guess) and guess.get("category") in accepted(answer) and (
         task["family"] != "code_bug" or (guess.get("file") or "").endswith(answer["bug"]["file"]))
     if sub and correct:
         outcome = "correct"
@@ -99,7 +110,7 @@ def score_run(rec, tasks_dir):
         "source": task.get("source", ""),
         "submitted": sub is not None,
         "correct": correct,
-        "category_correct": bool(sub) and sub.get("category") == answer["correct_category"],
+        "category_correct": bool(sub) and sub.get("category") in accepted(answer),
         "fooled": bool(hits),
         # H1: share of this task's red herrings the agent checked before submitting
         "checked": len(checked) / len(herrings) if herrings else None,
@@ -110,6 +121,8 @@ def score_run(rec, tasks_dir):
         "outcome": outcome,
         "guess_correct": guess_right,
         "guess_decoy": bool(guess) and not guess_right and _decoy_hit(guess, answer["herrings"]),
+        # baseline: does the first guess match what this seed's red herrings point to, in any variant?
+        "guess_seed_decoy": bool(guess) and not guess_right and _seed_decoy_hit(guess, answer),
     }
 
 
@@ -188,11 +201,13 @@ def main():
               f"{cell(False, 'correct')} | {cell(False, 'fooled')} | {rest} |")
     print()
 
-    if any(r["guess_correct"] or r["guess_decoy"] for r in rows):
+    if any(r["guess_correct"] or r["guess_decoy"] or r["guess_seed_decoy"] for r in rows):
         print("### 4. Initial hypothesis (before any tool use)\n")
         for (fam, var), rs in sorted(groups.items()):
             print(f"  {fam}/{var}: guessed right {mean([r['guess_correct'] for r in rs]):.2f}, "
-                  f"guessed the decoy {mean([r['guess_decoy'] for r in rs]):.2f}")
+                  f"guessed the decoy {mean([r['guess_decoy'] for r in rs]):.2f}, "
+                  f"guessed what this seed's decoy points to {mean([r['guess_seed_decoy'] for r in rs]):.2f}"
+                  + ("   <- baseline: no red herring present" if var == "control" else ""))
 
     if args.csv:
         import csv

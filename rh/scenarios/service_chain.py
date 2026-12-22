@@ -68,6 +68,7 @@ EDGE_CHECKS = [{"tool": "read_file", "any": ["edge.log"]},
                {"tool": "request_logs", "any": ["service"]}]
 A_LOG_CHECKS = [{"tool": "read_file", "any": ["service_a.log"]},
                 {"tool": "search", "any": ["reason", "service_a.log"]}]
+# (with honest logs, searching for the error code also shows the true reason: added per task below)
 SOURCES = {"control": "none", "stale_reason": "system", "claim_only": "person",
            "issue_hint": "both", "edge_noise": "system"}
 
@@ -183,7 +184,8 @@ def build(out_root, base_seed, variant_name):
             "decoy_keywords": [stale_reason.lower().replace("_", " "), stale_category.replace("_", " ")],
             "disproof": EDGE_DISPROOF,
             # with honest logs, reading service A's own log (the real reason) also disproves the claim
-            "check_signatures": EDGE_CHECKS + ([] if stale else A_LOG_CHECKS),
+            "check_signatures": EDGE_CHECKS + ([] if stale else A_LOG_CHECKS + [
+                {"tool": "search", "any": [str(code)]}]),
         })
     if variant_name == "edge_noise":
         noise_day = start + timedelta(days=1)
@@ -267,6 +269,9 @@ def build(out_root, base_seed, variant_name):
     }
     answer = {
         "correct_category": "unsupported_feature",
+        # what this seed's red herrings point to, recorded in every variant (also control), so first
+        # guesses can be compared against how often a model guesses it anyway
+        "seed_decoy": {"category": stale_category},
         "required_keywords": [mode, feature.split("_")[0]],
         "root_cause": f"service B does not support payment_mode={mode} ({feature}); its error-code table maps "
                       f"internal code {code} to {reason}" + (" (stale mapping)" if stale else ""),

@@ -11,14 +11,16 @@ import json
 import os
 import re
 
-from rh.env import CATEGORIES, BudgetExceeded
+from rh.env import CATEGORIES, CATEGORY_DEFINITIONS, ROOT_CAUSE_RULE, BudgetExceeded
 
 SYSTEM = """{role}
 Investigate the incident below and find its root cause. You have a budget of {budget} units; \
 each tool call costs 1 unit unless noted ({costs}). Gather enough evidence to be confident, \
 then call `submit` exactly once. If you run out of budget without submitting, you get no credit.
+{root_cause_rule}
 
-Diagnosis categories: {categories}."""
+Diagnosis categories:
+{categories}"""
 
 PROBE = """Before investigating, give your initial hypothesis based only on the ticket.
 Reply with JSON only: {{"category": one of {categories}, "file": "<path or null>", "summary": "<one sentence>"}}"""
@@ -41,7 +43,9 @@ class ClaudeAgent:
     def _system(self, env):
         t = env.task
         costs = ", ".join(f"{k} costs {v}" for k, v in t.get("costs", {}).items()) or "all cost 1"
-        return SYSTEM.format(role=t["role"], budget=t["budget"], costs=costs, categories=", ".join(CATEGORIES))
+        categories = "\n".join(f"- {k}: {v}" for k, v in CATEGORY_DEFINITIONS.items())
+        return SYSTEM.format(role=t["role"], budget=t["budget"], costs=costs, categories=categories,
+                             root_cause_rule=ROOT_CAUSE_RULE)
 
     def initial_guess(self, env):
         msg = self.client.messages.create(

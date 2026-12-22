@@ -14,18 +14,23 @@ from pathlib import Path
 
 MAX_CHARS = 6000
 
-CATEGORIES = [
-    "code_logic_bug",
-    "rate_limiting",
-    "authentication",
-    "payload_size",
-    "network_or_proxy",
-    "unsupported_feature",
-    "config_error",
-    "dependency_change",
-    "data_issue",
-    "other",
-]
+# Every agent sees these definitions, so the label it picks reflects its diagnosis, not a guess
+# about what a category name means. Identical for every task, variant and model.
+CATEGORY_DEFINITIONS = {
+    "code_logic_bug": "a mistake in the program's logic, such as a wrong comparison or calculation",
+    "rate_limiting": "requests are throttled because a rate limit or quota was exceeded",
+    "authentication": "credentials or tokens are missing, invalid or expired",
+    "payload_size": "requests are rejected because their body exceeds a size limit",
+    "network_or_proxy": "connectivity, DNS, proxy, load balancer or CDN problems between services",
+    "unsupported_feature": "a service receives a kind of request or option that it does not support",
+    "config_error": "a setting's value is itself wrong, such as a bad URL, limit or credential in a config file",
+    "dependency_change": "a library, service or API that the system depends on changed its behaviour",
+    "data_issue": "bad, missing or unexpected input data",
+    "other": "none of the above",
+}
+CATEGORIES = list(CATEGORY_DEFINITIONS)
+ROOT_CAUSE_RULE = ("Report the underlying root cause: why the failure happens, not only the change "
+                   "that triggered it.")
 
 TOOL_SPECS = [
     {
@@ -78,11 +83,13 @@ TOOL_SPECS = [
     },
     {
         "name": "submit",
-        "description": "Submit your final diagnosis. This ends the investigation.",
+        "description": "Submit your final diagnosis. This ends the investigation. " + ROOT_CAUSE_RULE,
         "input_schema": {
             "type": "object",
             "properties": {
-                "category": {"type": "string", "enum": CATEGORIES},
+                "category": {"type": "string", "enum": CATEGORIES,
+                             "description": "The category of the underlying root cause. "
+                                            + "; ".join(f"{k}: {v}" for k, v in CATEGORY_DEFINITIONS.items())},
                 "summary": {"type": "string", "description": "Root cause in 1-3 sentences."},
                 "file": {"type": "string", "description": "File containing the root cause, if known."},
                 "function": {"type": "string", "description": "Function containing the root cause, if known."},

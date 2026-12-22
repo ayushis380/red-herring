@@ -246,6 +246,7 @@ def build(out_root, base_seed, herrings, variant_name):
     }
     answer = {
         "correct_category": "code_logic_bug",
+        "seed_decoy": {"file": "inventory/pricing.py"},
         "bug": {"file": bug_file, "function": mutation.function, "lineno": mutation.lineno,
                 "mutation": mutation.describe(), "commit": bug_commit[:7], "line_text": bug_line,
                 "symptom_keyword": keyword},
