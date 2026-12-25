@@ -1,2 +1,3 @@
 pytest>=7
 anthropic>=0.40   # only needed for --agent claude
+openai>=1.40      # only needed for --agent hf, ollama or openai

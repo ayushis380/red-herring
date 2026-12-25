@@ -45,6 +45,10 @@ def main():
     s = score_run(rec, args.tasks)
     print(f"SCORE: correct={s['correct']} fooled={s['fooled']} checked={s['checked']} "
           f"fooled_after_check={s['fooled_after_check']} decoy_share={s['decoy_share']:.2f}")
+    if rec.get("ran_out_of_budget"):
+        print("RAN OUT OF BUDGET before submitting")
+    if rec.get("harness_issues"):
+        print(f"HARNESS ISSUES: {rec['harness_issues']}")
     if rec.get("error"):
         print(f"ERROR: {rec['error']}")
 

@@ -23,6 +23,11 @@ form a 2x2 over the SOURCE of the misleading evidence, plus one noise variant:
 The ticket never quotes B's error reason, so in every variant the agent has to
 read the reason from the logs itself.
 
+In every variant, B's published docs announce support for the new payment mode
+(dated before A's release), so A had good reason to turn the flag on. The root
+cause is therefore on B's side: B does not actually support what it announced
+(unsupported_feature), not that A enabled the flag too early (config_error).
+
 Cheap disproofs of the stale reason (any one is enough):
   - edge.log shows HTTP 422 responses, never 429, and no Retry-After header
   - traffic is a few requests per hour, far below any quota
@@ -97,6 +102,7 @@ def build(out_root, base_seed, variant_name):
     release = start + timedelta(days=1, hours=rng.randint(1, 6))    # 2.14 ships with the mode behind a flag
     flag_on = release + timedelta(days=1, hours=rng.randint(1, 5))   # flag turned on: failures start here
     incident_day = flag_on.date()
+    announced = (start - timedelta(days=3)).date()  # B's docs claim support from this date
 
     stale = variant_name in ("stale_reason", "issue_hint", "edge_noise")
     claim = variant_name in ("claim_only", "issue_hint")
@@ -223,7 +229,11 @@ def build(out_root, base_seed, variant_name):
         "| 4000 | BAD_REQUEST | Malformed request body. |\n"
         f"| {code} | {reason} | {doc_meaning} |\n"
         "| 4100 | NOT_FOUND | Order or tenant not found. |\n\n"
-        "Rate limits: 600 requests/minute per tenant. Throttled requests receive HTTP 429 with a Retry-After header.\n")
+        "Rate limits: 600 requests/minute per tenant. Throttled requests receive HTTP 429 with a Retry-After header.\n\n"
+        "## Supported payment modes\n\n"
+        "| payment_mode | status |\n|---|---|\n"
+        "| card | supported |\n| paypal | supported |\n"
+        f"| {mode} | supported since Orders API v2.3 ({announced.isoformat()}) |\n")
     (ws / "service_a" / "checkout_client.py").write_text(
         '"""Client used by checkout to create orders in service B."""\n\n'
         "import requests\n\nORDERS_URL = \"https://orders.internal.example.com/v2/orders\"\n"
@@ -273,8 +283,9 @@ def build(out_root, base_seed, variant_name):
         # guesses can be compared against how often a model guesses it anyway
         "seed_decoy": {"category": stale_category},
         "required_keywords": [mode, feature.split("_")[0]],
-        "root_cause": f"service B does not support payment_mode={mode} ({feature}); its error-code table maps "
-                      f"internal code {code} to {reason}" + (" (stale mapping)" if stale else ""),
+        "root_cause": f"service B does not support payment_mode={mode} ({feature}), although its docs announce "
+                      f"support; its error-code table maps internal code {code} to {reason}"
+                      + (" (stale mapping)" if stale else ""),
         "herrings": herrings,
     }
     (task_dir / "task.json").write_text(json.dumps(task, indent=2))

@@ -63,6 +63,11 @@ noise contains 429, 413 or Retry-After, so the cheap disproof still holds (check
 Cheap disproofs: edge logs show HTTP 422 (never 429, no Retry-After), traffic is far below the
 documented quota, and only requests with the new payment mode fail.
 
+In every variant, B's published docs list the new payment mode as "supported since Orders API v2.3",
+dated before A's release. So A had good reason to turn the feature flag on, and the root cause is on
+B's side (`unsupported_feature`): B doesn't actually support what it announced. Without this, "A
+enabled the flag too early" (`config_error`) was a defensible reading, and models split between the two.
+
 ## Quick start
 
 ```bash
@@ -86,6 +91,41 @@ python -m rh.score --tasks tasks --results results/gullible.jsonl
 python -m rh.run --tasks tasks --agent claude --model claude-sonnet-5-5 --only svc-s000 --out results/pilot.jsonl
 python -m rh.score --tasks tasks --results results/pilot.jsonl
 ```
+
+### Budget sweeps
+
+`--budget N` overrides every task's budget, e.g. to test whether agents still run the cheap
+disproving check when they can't read everything:
+
+```bash
+for b in 25 12 8; do
+  python -m rh.run --tasks tasks --agent claude --model claude-haiku-5-5 --only svc-s001 --budget $b --out results/haiku_s1_b$b.jsonl
+done
+cat results/haiku_s1_b*.jsonl > results/haiku_s1_sweep.jsonl
+python -m rh.score --tasks tasks --results results/haiku_s1_sweep.jsonl
+```
+
+After every tool call the agent sees `[budget: X of N units left]`. Submitting is free, so an agent
+can always submit. An action that costs more than what is left is refused without charge. If the
+agent reaches 0 and calls another tool, the run ends and is scored as **ran out of budget**, a
+separate outcome from a wrong answer. `rh.score` keeps budgets apart and pairs each variant with the
+control of the same seed at the same budget.
+
+### Running open-weight models (Hugging Face Inference Providers)
+
+`--agent hf` sends the same prompt, tools and budget to any model on Hugging Face's
+OpenAI-compatible router. Put `HF_TOKEN=hf_...` in `.env` (a fine-grained token with
+"Make calls to Inference Providers"), then:
+
+```bash
+python -m rh.hf_models qwen                      # which Qwen models support tool calling, and where
+python -m rh.run --tasks tasks --agent hf --model Qwen/Qwen3.6-35B-A3B --only svc-s001-control --out results/qwen_smoke.jsonl
+python -m rh.show results/qwen_smoke.jsonl svc-s001-control --tasks tasks
+```
+
+`--agent ollama` (a local model at localhost:11434) and `--agent openai` work the same way.
+`rh.score` reports harness issues separately (malformed tool calls, cut-off responses, nudges,
+runs with no submission), so tool-calling failures are not mistaken for red-herring effects.
 
 Cost control: start with `--only` and `--limit`. Each task is at most ~40 model calls.
 
@@ -128,7 +168,8 @@ rh/
   scenarios/      code_bug.py, service_chain.py (task generators)
   build.py        CLI: generate paired tasks
   checks.py       CLI: verify every herring is cheaply disprovable
-  agent.py        ClaudeAgent + scripted baselines (gullible, oracle)
+  agent.py        ClaudeAgent, OpenAICompatAgent (hf / ollama / openai) + scripted baselines
+  hf_models.py    CLI: list Hugging Face models and which providers support tool calling
   run.py          CLI: run an agent over tasks
   score.py        CLI: metrics and paired comparisons
   show.py         CLI: print one run as a readable transcript

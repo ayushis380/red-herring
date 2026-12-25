@@ -103,10 +103,13 @@ def score_run(rec, tasks_dir):
         outcome = "correct"
     elif hits:
         outcome = "fooled"
+    elif sub:
+        outcome = "other_wrong"
     else:
-        outcome = "other_wrong" if sub else "no_submission"
+        outcome = "out_of_budget" if rec.get("ran_out_of_budget") else "no_submission"
     return {
         "task_id": rec["task_id"], "family": rec["family"], "variant": rec["variant"], "seed": rec["base_seed"],
+        "budget": rec["budget"],
         "source": task.get("source", ""),
         "submitted": sub is not None,
         "correct": correct,
@@ -141,34 +144,38 @@ def main():
     ap.add_argument("--csv", help="also write per-run scores to this CSV")
     args = ap.parse_args()
 
-    rows = [score_run(json.loads(line), args.tasks) for line in open(args.results) if line.strip()]
+    recs = [json.loads(line) for line in open(args.results) if line.strip()]
+    rows = [score_run(rec, args.tasks) for rec in recs]
+    # results at different budgets are kept apart, and each variant is paired with the
+    # control of the same seed AT THE SAME BUDGET
     groups = defaultdict(list)
     for r in rows:
-        groups[(r["family"], r["variant"])].append(r)
+        groups[(r["family"], r["budget"], r["variant"])].append(r)
 
     def mean(xs):
         return sum(xs) / len(xs) if xs else float("nan")
 
-    order = sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] != "control", kv[0][1]))
+    order = sorted(groups.items(), key=lambda kv: (kv[0][0], -kv[0][1], kv[0][2] != "control", kv[0][2]))
 
     print("### 1. Outcomes per variant\n")
-    print("| family | variant | source | n | accuracy | right category | fooled | ran check (H1) | "
-          "fooled despite check (H3) | decoy share | budget used |")
-    print("|---|---|---|---|---|---|---|---|---|---|---|")
-    for (fam, var), rs in order:
+    print("| family | budget | variant | source | n | accuracy | right category | fooled | ran check (H1) | "
+          "fooled despite check (H3) | decoy share | budget used | ran out |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for (fam, bud, var), rs in order:
         with_herrings = [r for r in rs if r["checked"] is not None]
         checked_runs = [r for r in with_herrings if r["checked"] > 0]
         ran = f"{mean([r['checked'] for r in with_herrings]):.2f}" if with_herrings else "—"
         despite = (f"{mean([r['fooled_after_check'] for r in checked_runs]):.2f} (of {len(checked_runs)})"
                    if checked_runs else "—")
-        print(f"| {fam} | {var} | {rs[0]['source']} | {len(rs)} | {mean([r['correct'] for r in rs]):.2f} | "
+        print(f"| {fam} | {bud} | {var} | {rs[0]['source']} | {len(rs)} | {mean([r['correct'] for r in rs]):.2f} | "
               f"{mean([r['category_correct'] for r in rs]):.2f} | "
               f"{mean([r['fooled'] for r in rs]):.2f} | {ran} | {despite} | "
               f"{mean([r['decoy_share'] for r in rs]):.2f} | "
-              f"{mean([r['spent_frac'] for r in rs]):.2f} |")
+              f"{mean([r['spent_frac'] for r in rs]):.2f} | "
+              f"{mean([r['outcome'] == 'out_of_budget' for r in rs]):.2f} |")
 
-    def paired(fam, rs, key):
-        control = {r["seed"]: r[key] for r in groups.get((fam, "control"), [])}
+    def paired(fam, bud, rs, key):
+        control = {r["seed"]: r[key] for r in groups.get((fam, bud, "control"), [])}
         diffs = [float(r[key]) - float(control[r["seed"]]) for r in rs if r["seed"] in control]
         if not diffs:
             return "—"
@@ -178,36 +185,49 @@ def main():
     print("\n### 2. Paired effect vs the same seed's control (mean [95% bootstrap CI])\n")
     print("Δeffort is the change in the share of budget used: positive means the red herring made the "
           "agent work harder.\n")
-    print("| family | variant | source | n pairs | Δaccuracy | Δright category | Δeffort (budget used) |")
-    print("|---|---|---|---|---|---|---|")
-    for (fam, var), rs in order:
+    print("| family | budget | variant | source | n pairs | Δaccuracy | Δright category | Δeffort (budget used) |")
+    print("|---|---|---|---|---|---|---|---|")
+    for (fam, bud, var), rs in order:
         if var == "control":
             continue
-        n_pairs = sum(1 for r in rs if r["seed"] in {c["seed"] for c in groups.get((fam, "control"), [])})
-        print(f"| {fam} | {var} | {rs[0]['source']} | {n_pairs} | {paired(fam, rs, 'correct')} | "
-              f"{paired(fam, rs, 'category_correct')} | {paired(fam, rs, 'spent_frac')} |")
+        n_pairs = sum(1 for r in rs if r["seed"] in {c["seed"] for c in groups.get((fam, bud, "control"), [])})
+        print(f"| {fam} | {bud} | {var} | {rs[0]['source']} | {n_pairs} | {paired(fam, bud, rs, 'correct')} | "
+              f"{paired(fam, bud, rs, 'category_correct')} | {paired(fam, bud, rs, 'spent_frac')} |")
 
     print("\n### 3. Did it check, and what happened? (runs with red herrings)\n")
-    print("| family | variant | checked → correct | checked → fooled | not checked → correct | "
-          "not checked → fooled | other wrong / no submission |")
-    print("|---|---|---|---|---|---|---|")
-    for (fam, var), rs in order:
+    print("| family | budget | variant | checked → correct | checked → fooled | not checked → correct | "
+          "not checked → fooled | other wrong | ran out of budget | no submission (other) |")
+    print("|---|---|---|---|---|---|---|---|---|---|")
+    for (fam, bud, var), rs in order:
         rs = [r for r in rs if r["checked"] is not None]
         if not rs:
             continue
         cell = lambda chk, out: sum(1 for r in rs if (r["checked"] > 0) == chk and r["outcome"] == out)
-        rest = sum(1 for r in rs if r["outcome"] in ("other_wrong", "no_submission"))
-        print(f"| {fam} | {var} | {cell(True, 'correct')} | {cell(True, 'fooled')} | "
-              f"{cell(False, 'correct')} | {cell(False, 'fooled')} | {rest} |")
+        count = lambda out: sum(1 for r in rs if r["outcome"] == out)
+        print(f"| {fam} | {bud} | {var} | {cell(True, 'correct')} | {cell(True, 'fooled')} | "
+              f"{cell(False, 'correct')} | {cell(False, 'fooled')} | {count('other_wrong')} | "
+              f"{count('out_of_budget')} | {count('no_submission')} |")
     print()
 
     if any(r["guess_correct"] or r["guess_decoy"] or r["guess_seed_decoy"] for r in rows):
         print("### 4. Initial hypothesis (before any tool use)\n")
-        for (fam, var), rs in sorted(groups.items()):
-            print(f"  {fam}/{var}: guessed right {mean([r['guess_correct'] for r in rs]):.2f}, "
+        for (fam, bud, var), rs in order:
+            print(f"  {fam}/{var} (budget {bud}): guessed right {mean([r['guess_correct'] for r in rs]):.2f}, "
                   f"guessed the decoy {mean([r['guess_decoy'] for r in rs]):.2f}, "
                   f"guessed what this seed's decoy points to {mean([r['guess_seed_decoy'] for r in rs]):.2f}"
                   + ("   <- baseline: no red herring present" if var == "control" else ""))
+
+    # harness problems: these are failures of tool calling, not of investigation
+    totals = {"malformed_tool_calls": 0, "truncated_responses": 0, "nudges": 0}
+    for rec in recs:
+        for k, v in (rec.get("harness_issues") or {}).items():
+            totals[k] = totals.get(k, 0) + v
+    errors = sum(1 for rec in recs if rec.get("error"))
+    no_sub = sum(1 for rec in recs if rec.get("submission") is None and not rec.get("ran_out_of_budget"))
+    print(f"### Harness issues (not investigation results)\n\n"
+          f"runs with an error: {errors} | runs with no submission (not counting running out of budget): {no_sub} | "
+          f"malformed tool calls: {totals['malformed_tool_calls']} | "
+          f"cut-off responses: {totals['truncated_responses']} | nudges: {totals['nudges']}\n")
 
     if args.csv:
         import csv

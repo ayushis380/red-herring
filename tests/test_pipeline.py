@@ -32,6 +32,12 @@ def test_pipeline(tmp_path):
         assert gullible["fooled"] and not gullible["correct"], t.name
         assert gullible["checked"] == 0 or t.name.startswith("code")
 
+    # B's docs announce support for the new payment mode, in every service variant (incl. control)
+    for t in tasks:
+        docs = t / "workspace" / "docs" / "service_b_api.md"
+        if docs.exists():
+            assert "supported since Orders API v2.3" in docs.read_text()
+
     # no accidental "429" anywhere in edge logs (it would look like rate limiting)
     for t in tasks:
         edge = t / "workspace" / "logs" / "edge.log"
@@ -54,3 +60,32 @@ def test_pipeline(tmp_path):
     ws = tasks[1] / "workspace"
     assert not (ws / "answer.json").exists()
     assert json.loads((tasks[1] / "task.json").read_text())["family"] == "code_bug"
+
+
+def test_budget(tmp_path):
+    """--budget overrides the task budget; the agent sees what is left; submitting is always free."""
+    import pytest
+    from rh.env import BudgetExceeded, Env
+
+    task = service_chain.build(tmp_path, 0, "stale_reason")
+    env = Env(task, budget=3)
+    out = env.call("list_files", {})
+    assert out.endswith("[budget: 2 of 3 units left]")
+    out = env.call("request_logs", {"service": "service_b"})  # costs 6: refused, not charged
+    assert out.startswith("Not enough budget") and env.spent == 1 and not env.ran_out
+    env.call("read_file", {"path": "README.md"})
+    env.call("read_file", {"path": "README.md"})
+    assert env.spent == 3
+    with pytest.raises(BudgetExceeded):  # nothing left: a further tool call ends the run
+        env.call("read_file", {"path": "README.md"})
+    assert env.ran_out
+
+    env = Env(task, budget=1)
+    env.call("list_files", {})
+    assert env.call("submit", {"category": "unsupported_feature", "summary": "x"}) == "Submitted."
+    assert env.spent == 1  # submit was free
+
+    # the score keeps budgets apart and labels running out separately
+    from rh.agent import GullibleAgent
+    rec = run_one(GullibleAgent(), task, budget=8)
+    assert rec["budget"] == 8 and rec["budget_override"] == 8

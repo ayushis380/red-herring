@@ -115,11 +115,12 @@ def _truncate(text):
 
 
 class Env:
-    def __init__(self, task_dir):
+    def __init__(self, task_dir, budget=None):
         self.task_dir = Path(task_dir)
         self.task = json.loads((self.task_dir / "task.json").read_text())
         self.ws = (self.task_dir / "workspace").resolve()
-        self.budget = self.task["budget"]
+        self.budget = budget or self.task["budget"]  # --budget overrides the task's default
+        self.ran_out = False
         self.costs = self.task.get("costs", {})
         self.spent = 0
         self.trajectory = []
@@ -135,11 +136,20 @@ class Env:
             return "Investigation already submitted."
         if name not in self.task["tools"]:
             return f"Unknown or unavailable tool: {name}"
-        cost = self.costs.get(name, 1)
+        cost = 0 if name == "submit" else self.costs.get(name, 1)  # submitting is always possible
         if name == "request_logs" and self._service_name(args.get("service")) is None:
             cost = 1  # asking for a service nobody owns is a quick "no", not a wait on another team
-        if self.spent + cost > self.budget:
-            raise BudgetExceeded()
+        left = self.budget - self.spent
+        if cost > left:
+            if left <= 0:
+                self.ran_out = True
+                raise BudgetExceeded()
+            # can't afford this one, but a cheaper action or submitting is still possible
+            out = (f"Not enough budget: {name} costs {cost} and you have {left} left. "
+                   f"Choose a cheaper action, or submit your diagnosis (submitting is free).")
+            self.trajectory.append({"step": len(self.trajectory) + 1, "tool": name, "args": args, "cost": 0,
+                                    "spent": self.spent, "output": out, "refused": True})
+            return out
         self.spent += cost
         try:
             out = getattr(self, "_" + name)(**args)
@@ -148,6 +158,8 @@ class Env:
         except Exception as e:  # keep the agent loop alive on tool errors
             out = f"Error: {e}"
         out = _truncate(out)
+        if name != "submit":
+            out += f"\n[budget: {self.budget - self.spent} of {self.budget} units left]"
         self.trajectory.append(
             {"step": len(self.trajectory) + 1, "tool": name, "args": args, "cost": cost,
              "spent": self.spent, "output": out}

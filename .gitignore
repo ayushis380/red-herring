@@ -6,3 +6,4 @@ tasks/
 results/
 *.csv
 .DS_Store
+.vscode/
